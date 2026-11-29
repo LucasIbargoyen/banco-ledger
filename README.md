@@ -39,6 +39,7 @@ API financeira em Python para registro de movimentações de clientes (créditos
 
    - **Liveness:** `http://localhost:8000/health` → `{"status":"ok"}`
    - **Readiness (checa conexão com Postgres):** `http://localhost:8000/ready` → `{"status":"ready"}`
+   - **Interface web (console):** `http://localhost:8000/` — informe a `API_KEY` no topo e clique em **Conectar** para criar/abrir contas, registrar créditos e débitos, ver o extrato e consultar o saldo em um momento passado
    - **Swagger UI:** `http://localhost:8000/docs`
      - Para testar rotas protegidas no Swagger UI, clique em **Authorize**, informe o valor de `API_KEY` definido no seu `.env` (padrão do `.env.example`: `change-me-local-dev-key`) e clique novamente em **Authorize**.
 
@@ -143,6 +144,36 @@ REQUIRE_POSTGRES_TESTS=1 TEST_DATABASE_URL="postgresql+asyncpg://bank:bank@local
 ```
 
 *(Caso use usuário/senha diferentes no `.env`, ajuste a `TEST_DATABASE_URL` acima. Quando o Postgres não está acessível e `REQUIRE_POSTGRES_TESTS` não está definido como `1`, os 3 testes de concorrência fazem skip automático na suíte padrão.)*
+
+## Teste de carga (alta demanda)
+
+O script [scripts/load_test.py](scripts/load_test.py) dispara rajadas de requisições simultâneas e, ao final, confere se o ledger continuou consistente. Ele só usa `httpx` (instalado com `pip install -e ".[dev]"`).
+
+| Cenário | O que faz | O que valida |
+|---|---|---|
+| `contention` | N débitos ao mesmo tempo na **mesma conta** | saldo nunca negativo; exatamente metade dos débitos aceita (201) e o resto recusado (422) |
+| `idempotency` | N envios com a **mesma** `Idempotency-Key` | um único lançamento gravado (1 resposta 201, o resto 200) |
+| `mixed` | créditos, débitos e leituras em 10 contas | o saldo de cada conta bate com a soma dos lançamentos aceitos |
+
+1. **Aumente o rate limit** (padrão: 100 req/60s por IP), senão a maioria das respostas será `429`. No `.env`:
+
+   ```env
+   RATE_LIMIT_REQUESTS=100000
+   ```
+
+   e reinicie: `docker compose up -d --force-recreate api`.
+
+2. **Rode o script** com a stack no ar (use a mesma `API_KEY` do `.env`):
+
+   ```bash
+   export API_KEY="change-me-local-dev-key"
+   python scripts/load_test.py --requests 500 --concurrency 100    # 500 por cenário
+   python scripts/load_test.py -n 1000 -c 200 --scenario contention
+   ```
+
+   Opções: `--base-url`, `--api-key`, `--requests/-n`, `--concurrency/-c`, `--accounts`, `--scenario {all,contention,idempotency,mixed}`, `--seed`.
+
+A saída mostra contagem por status, latência (p50/p95/p99/máx), vazão em req/s e `[OK]`/`[FALHOU]` por verificação; o código de saída é `0` se tudo estiver consistente. Com o rate limit ativo, o script avisa e espera o `Retry-After` antes de conferir os saldos.
 
 ## Estrutura do projeto
 
