@@ -147,7 +147,7 @@ REQUIRE_POSTGRES_TESTS=1 TEST_DATABASE_URL="postgresql+asyncpg://bank:bank@local
 
 ## Teste de carga (alta demanda)
 
-O script [scripts/load_test.py](scripts/load_test.py) dispara rajadas de requisições simultâneas e, ao final, confere se o ledger continuou consistente. Ele só usa `httpx` (instalado com `pip install -e ".[dev]"`).
+O script [`scripts/load_test.py`](scripts/load_test.py) dispara centenas de requisições simultâneas contra a API e, no final, confere se o ledger continuou consistente (saldos corretos, sem duplicação e sem saldo negativo).
 
 | Cenário | O que faz | O que valida |
 |---|---|---|
@@ -155,25 +155,85 @@ O script [scripts/load_test.py](scripts/load_test.py) dispara rajadas de requisi
 | `idempotency` | N envios com a **mesma** `Idempotency-Key` | um único lançamento gravado (1 resposta 201, o resto 200) |
 | `mixed` | créditos, débitos e leituras em 10 contas | o saldo de cada conta bate com a soma dos lançamentos aceitos |
 
-1. **Aumente o rate limit** (padrão: 100 req/60s por IP), senão a maioria das respostas será `429`. No `.env`:
+### Pré-requisitos
 
-   ```env
-   RATE_LIMIT_REQUESTS=100000
-   ```
+- Docker e Docker Compose (os mesmos usados para subir a aplicação);
+- Python 3.12 ou superior na máquina (o script roda fora do Docker e só precisa da biblioteca `httpx`).
 
-   e reinicie: `docker compose up -d --force-recreate api`.
+### Passo a passo
 
-2. **Rode o script** com a stack no ar (use a mesma `API_KEY` do `.env`):
+Execute todos os comandos na **raiz do projeto** (a pasta que contém o `docker-compose.yml`).
 
-   ```bash
-   export API_KEY="change-me-local-dev-key"
-   python scripts/load_test.py --requests 500 --concurrency 100    # 500 por cenário
-   python scripts/load_test.py -n 1000 -c 200 --scenario contention
-   ```
+**1. Suba a aplicação com o rate limit aumentado.** Por padrão a API aceita 100 requisições por minuto por IP, e acima disso responde `429`. Para o teste de carga, suba assim:
 
-   Opções: `--base-url`, `--api-key`, `--requests/-n`, `--concurrency/-c`, `--accounts`, `--scenario {all,contention,idempotency,mixed}`, `--seed`.
+```bash
+cp .env.example .env        # só na primeira vez
+RATE_LIMIT_REQUESTS=100000 docker compose up -d --build
+```
 
-A saída mostra contagem por status, latência (p50/p95/p99/máx), vazão em req/s e `[OK]`/`[FALHOU]` por verificação; o código de saída é `0` se tudo estiver consistente. Com o rate limit ativo, o script avisa e espera o `Retry-After` antes de conferir os saldos.
+> No Windows (PowerShell):
+> ```powershell
+> Copy-Item .env.example .env
+> $env:RATE_LIMIT_REQUESTS=100000; docker compose up -d --build
+> ```
+
+**2. Confirme que a API está pronta.** Deve responder `{"status":"ready"}`:
+
+```bash
+curl http://localhost:8000/ready
+```
+
+**3. Prepare o ambiente Python do script** (apenas na primeira vez):
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install httpx
+```
+
+**4. Rode o teste de carga.** O script usa por padrão a chave `change-me-local-dev-key`, a mesma do `.env.example`. Se você alterou `API_KEY` no `.env`, informe a nova com `--api-key`.
+
+```bash
+# 500 requisições por cenário, 100 simultâneas (os 3 cenários)
+python scripts/load_test.py --requests 500 --concurrency 100
+
+# 1000 requisições por cenário
+python scripts/load_test.py --requests 1000 --concurrency 100
+
+# só um cenário, com chave própria
+python scripts/load_test.py -n 1000 -c 200 --scenario contention --api-key SUA_CHAVE
+```
+
+No Windows, use `python` no lugar de `python3` se o comando `python3` não existir.
+
+**5. Volte ao rate limit padrão ao terminar** (opcional):
+
+```bash
+docker compose up -d --force-recreate
+```
+
+### Como interpretar o resultado
+
+Para cada cenário o script mostra a quantidade de requisições por status HTTP, a latência (p50, p95, p99 e máxima), a vazão em req/s e uma linha `[OK]` ou `[FALHOU]` por verificação. Resultado esperado no final:
+
+```text
+RESULTADO: OK — nenhuma inconsistência encontrada
+```
+
+O código de saída é `0` quando tudo está consistente e `1` quando alguma verificação falha. Os tempos variam conforme a máquina; o que importa é a ausência de inconsistência.
+
+Opções disponíveis: `--base-url`, `--api-key`, `--requests/-n`, `--concurrency/-c`, `--accounts`, `--scenario {all,contention,idempotency,mixed}` e `--seed`.
+
+### Problemas comuns
+
+| Sintoma | Causa e solução |
+|---|---|
+| `API inacessível em http://localhost:8000` | A aplicação não está no ar. Rode o passo 1 e confirme com o passo 2. |
+| `ModuleNotFoundError: No module named 'httpx'` | O ambiente virtual não está ativo ou o `httpx` não foi instalado. Refaça o passo 3. |
+| `error: externally-managed-environment` ao rodar `pip install` | Use o ambiente virtual do passo 3 em vez de instalar no Python do sistema. |
+| Muitas respostas `429` e o aviso de rate limit | A API subiu com o limite padrão. Refaça o passo 1 com `RATE_LIMIT_REQUESTS=100000`. |
+| `Falha: ... -> 401` | A chave não confere. Use em `--api-key` o valor de `API_KEY` do `.env`. |
+| `address already in use` ao subir o Docker | A porta 8000 ou 5433 está ocupada. Libere a porta ou altere o mapeamento em `docker-compose.yml`.
 
 ## Estrutura do projeto
 
