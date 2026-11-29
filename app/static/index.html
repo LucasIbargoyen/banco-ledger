@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Banco Ledger — Movimentações e Saldo</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">BL</div>
+          <div>
+            <h1>Banco Ledger</h1>
+            <p>Movimentações financeiras &amp; posição consolidada</p>
+          </div>
+        </div>
+
+        <div class="topbar-actions">
+          <span id="health-pill" class="status-pill status-neutral">Verificando sistema...</span>
+
+          <form id="auth-form" class="auth-bar" autocomplete="off">
+            <label for="api-key-input" class="sr-only">Chave de API (X-API-Key)</label>
+            <input
+              id="api-key-input"
+              type="password"
+              placeholder="Informe a API Key..."
+              aria-label="API Key"
+            />
+            <button type="button" id="toggle-key-btn" class="btn btn-ghost btn-sm" title="Mostrar ou ocultar chave">
+              Mostrar
+            </button>
+            <button type="submit" class="btn btn-primary btn-sm">Conectar</button>
+          </form>
+
+          <a href="/docs" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">
+            Swagger / API
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main class="container">
+      <div id="auth-banner" class="banner banner-info hidden">
+        Informe sua <strong>API Key</strong> (definida em <code>API_KEY</code> no <code>.env</code>) no topo da página e clique em <strong>Conectar</strong> para gerenciar contas e lançamentos.
+      </div>
+
+      <div class="layout">
+        <aside class="sidebar">
+          <section class="card">
+            <div class="card-header">
+              <h2>Nova conta</h2>
+            </div>
+            <form id="create-account-form" class="stack">
+              <div class="field">
+                <label for="customer-name-input">Nome do cliente</label>
+                <input
+                  id="customer-name-input"
+                  type="text"
+                  maxlength="120"
+                  placeholder="Ex.: Maria Silva"
+                  required
+                />
+              </div>
+              <button type="submit" class="btn btn-primary full-width">Criar conta</button>
+            </form>
+            <div id="account-feedback" class="feedback hidden"></div>
+          </section>
+
+          <section class="card">
+            <div class="card-header">
+              <h2>Contas</h2>
+              <button type="button" id="refresh-accounts-btn" class="btn btn-ghost btn-sm">
+                Atualizar
+              </button>
+            </div>
+
+            <form id="lookup-account-form" class="lookup-row">
+              <input
+                id="lookup-account-input"
+                type="text"
+                placeholder="Buscar por UUID da conta..."
+                aria-label="UUID da conta"
+              />
+              <button type="submit" class="btn btn-secondary btn-sm">Abrir</button>
+            </form>
+
+            <div id="accounts-empty" class="empty-muted">
+              Nenhuma conta carregada ainda.
+            </div>
+            <ul id="accounts-list" class="accounts-list"></ul>
+
+            <div id="accounts-pagination" class="pagination hidden">
+              <button type="button" id="accounts-prev-btn" class="btn btn-ghost btn-sm">Anterior</button>
+              <span id="accounts-page-info" class="muted-text"></span>
+              <button type="button" id="accounts-next-btn" class="btn btn-ghost btn-sm">Próxima</button>
+            </div>
+          </section>
+        </aside>
+
+        <section class="workspace">
+          <div id="no-account-selected" class="card empty-workspace">
+            <div class="empty-icon" aria-hidden="true">🏦</div>
+            <h2>Selecione ou crie uma conta</h2>
+            <p>
+              Escolha uma conta na lista ao lado (ou crie uma nova) para consultar o saldo atual,
+              verificar a posição histórica em uma data específica e registrar créditos ou débitos.
+            </p>
+          </div>
+
+          <div id="account-workspace" class="stack hidden">
+            <section class="card balance-card">
+              <div class="balance-top">
+                <div>
+                  <span class="eyebrow">Conta selecionada</span>
+                  <h2 id="selected-account-name" class="account-title">—</h2>
+                  <div class="meta-row">
+                    <code id="selected-account-id" class="uuid-chip">—</code>
+                    <button type="button" id="copy-account-id-btn" class="btn btn-ghost btn-xs">
+                      Copiar ID
+                    </button>
+                    <span id="selected-account-created" class="muted-text"></span>
+                  </div>
+                </div>
+
+                <div class="balance-display">
+                  <span id="balance-mode-label" class="eyebrow">Saldo atual</span>
+                  <div id="balance-brl" class="balance-amount">R$ 0,00</div>
+                  <div id="balance-cents" class="muted-text mono">0 centavos</div>
+                </div>
+              </div>
+
+              <div class="history-bar">
+                <form id="historical-balance-form" class="history-controls">
+                  <label for="balance-at-input" class="muted-text">Consultar saldo em:</label>
+                  <input id="balance-at-input" type="datetime-local" step="1" />
+                  <button type="submit" class="btn btn-secondary btn-sm">Consultar data</button>
+                  <button type="button" id="reset-balance-btn" class="btn btn-ghost btn-sm">
+                    Saldo atual
+                  </button>
+                </form>
+                <span id="balance-as-of" class="muted-text"></span>
+              </div>
+            </section>
+
+            <section class="card">
+              <div class="card-header">
+                <h2>Novo lançamento</h2>
+                <span class="muted-text">Append-only · protegido por Idempotency-Key</span>
+              </div>
+
+              <form id="entry-form" class="stack">
+                <div class="entry-grid">
+                  <div class="field">
+                    <label>Tipo de movimentação</label>
+                    <div class="segmented" role="group" aria-label="Tipo de lançamento">
+                      <button
+                        type="button"
+                        class="seg-btn active-credit"
+                        data-entry-type="CREDIT"
+                        id="type-credit-btn"
+                      >
+                        + Crédito (Entrada)
+                      </button>
+                      <button
+                        type="button"
+                        class="seg-btn"
+                        data-entry-type="DEBIT"
+                        id="type-debit-btn"
+                      >
+                        − Débito (Saída)
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="field">
+                    <label for="entry-amount-input">Valor em Reais (R$)</label>
+                    <input
+                      id="entry-amount-input"
+                      type="text"
+                      inputmode="decimal"
+                      placeholder="Ex.: 100,00"
+                      required
+                    />
+                    <span id="amount-cents-preview" class="hint mono">0 centavos</span>
+                  </div>
+                </div>
+
+                <div class="entry-grid">
+                  <div class="field">
+                    <label for="entry-description-input">Descrição (opcional)</label>
+                    <input
+                      id="entry-description-input"
+                      type="text"
+                      maxlength="255"
+                      placeholder="Ex.: Depósito Pix, Pagamento boleto..."
+                    />
+                  </div>
+
+                  <div class="field">
+                    <label for="entry-idempotency-input">Idempotency-Key</label>
+                    <div class="input-with-btn">
+                      <input
+                        id="entry-idempotency-input"
+                        type="text"
+                        maxlength="80"
+                        required
+                      />
+                      <button type="button" id="regen-key-btn" class="btn btn-ghost btn-sm">
+                        Nova chave
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="form-actions">
+                  <button type="submit" class="btn btn-primary">Registrar lançamento</button>
+                  <button
+                    type="button"
+                    id="replay-last-btn"
+                    class="btn btn-secondary hidden"
+                    title="Reenviar exatamente a última requisição para demonstrar idempotência (200 OK)"
+                  >
+                    Repetir último envio (testar idempotência)
+                  </button>
+                </div>
+              </form>
+
+              <div id="entry-feedback" class="feedback hidden"></div>
+            </section>
+
+            <section class="card">
+              <div class="card-header">
+                <h2>Extrato de lançamentos</h2>
+                <button type="button" id="refresh-entries-btn" class="btn btn-ghost btn-sm">
+                  Atualizar extrato
+                </button>
+              </div>
+
+              <div id="entries-empty" class="empty-muted">
+                Nenhum lançamento registrado nesta conta ainda.
+              </div>
+
+              <div id="entries-table-wrap" class="table-wrap hidden">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Tipo</th>
+                      <th>Valor</th>
+                      <th>Descrição</th>
+                      <th>Data/Hora</th>
+                      <th>Idempotency-Key</th>
+                    </tr>
+                  </thead>
+                  <tbody id="entries-tbody"></tbody>
+                </table>
+              </div>
+
+              <div id="entries-pagination" class="pagination hidden">
+                <button type="button" id="entries-prev-btn" class="btn btn-ghost btn-sm">
+                  Anterior
+                </button>
+                <span id="entries-page-info" class="muted-text"></span>
+                <button type="button" id="entries-next-btn" class="btn btn-ghost btn-sm">
+                  Próxima
+                </button>
+              </div>
+            </section>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>

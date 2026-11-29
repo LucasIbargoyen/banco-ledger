@@ -1,6 +1,7 @@
 from fastapi import Depends, FastAPI
+from fastapi.staticfiles import StaticFiles
 
-from app.api import accounts, entries, health
+from app.api import accounts, entries, health, ui
 from app.api.auth import require_api_key
 from app.api.error_handlers import register_exception_handlers
 from app.config import settings
@@ -22,6 +23,8 @@ app.add_middleware(
 )
 app.add_middleware(RequestContextMiddleware)
 
+app.mount("/static", StaticFiles(directory=ui.STATIC_DIR), name="static")
+app.include_router(ui.router)
 app.include_router(health.router)
 app.include_router(accounts.router, dependencies=[Depends(require_api_key)])
 app.include_router(entries.router, dependencies=[Depends(require_api_key)])

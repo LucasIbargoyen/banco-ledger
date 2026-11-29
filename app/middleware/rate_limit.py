@@ -10,7 +10,7 @@ from starlette.types import ASGIApp
 
 from app.logging import request_id_var
 
-_EXCLUDED_PATHS = frozenset({"/health", "/ready"})
+_EXCLUDED_PATHS = frozenset({"/", "/health", "/ready"})
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
@@ -31,7 +31,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         return "unknown"
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        if request.url.path in _EXCLUDED_PATHS:
+        if request.url.path in _EXCLUDED_PATHS or request.url.path.startswith("/static/"):
             return await call_next(request)
 
         now = time.monotonic()

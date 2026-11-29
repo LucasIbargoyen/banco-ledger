@@ -60,3 +60,6 @@ packages = [
     "app.repositories",
     "app.db",
 ]
+
+[tool.setuptools.package-data]
+app = ["static/*"]

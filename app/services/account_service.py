@@ -36,3 +36,19 @@ class AccountService:
                 return account
 
         return await run_with_db_retry(_op)
+
+    async def list_accounts(
+        self,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[Account], int]:
+        async def _op() -> tuple[list[Account], int]:
+            async with self._session.begin():
+                return await self._account_repo.list_all(
+                    self._session,
+                    limit=limit,
+                    offset=offset,
+                )
+
+        return await run_with_db_retry(_op)

@@ -29,3 +29,10 @@ class AccountResponse(BaseModel):
     @classmethod
     def normalize_created_at(cls, value: datetime) -> datetime:
         return ensure_utc(value)
+
+
+class AccountListResponse(BaseModel):
+    items: list[AccountResponse]
+    total: int
+    limit: int
+    offset: int
